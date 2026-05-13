@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Game Kodok Biru Melompat</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1e293b; /* Warna latar gelap di luar game */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 400px;
+            height: 100%;
+            max-height: 700px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            background: linear-gradient(to bottom, #87CEEB, #E0F6FF); /* Langit cerah ke air */
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background-color: rgba(0, 0, 0, 0.4);
+            z-index: 10;
+        }
+        .hidden {
+            display: none !important;
+        }
+        /* Animasi Mengambang untuk Kodok di Menu */
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+        .floating {
+            animation: float 2s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <!-- Canvas untuk menggambar game -->
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- UI Skor (Pojok kiri atas) -->
+        <div id="scoreDisplay" class="absolute top-4 left-4 text-2xl font-bold text-sky-900 z-0 drop-shadow-md hidden">
+            Skor: <span id="scoreValue">0</span>
+        </div>
+
+        <!-- Layar Mulai -->
+        <div id="startScreen" class="ui-layer">
+            <div class="bg-white p-6 rounded-3xl shadow-2xl text-center max-w-[80%] border-4 border-sky-300">
+                <div class="text-5xl mb-4 floating">🐸</div>
+                <h1 class="text-2xl font-black text-sky-600 mb-2">Kodok Biru Melompat</h1>
+                <p class="text-gray-600 mb-6 text-sm">Arahkan kodok mendarat di daun teratai.<br>Gunakan panah Kiri/Kanan atau sentuh sisi layar.</p>
+                <button id="startBtn" class="bg-sky-500 hover:bg-sky-400 text-white font-bold py-3 px-8 rounded-full text-lg shadow-lg transform transition active:scale-95">
+                    Mainkan!
+                </button>
+            </div>
+        </div>
+
+        <!-- Layar Game Over -->
+        <div id="gameOverScreen" class="ui-layer hidden">
+            <div class="bg-white p-6 rounded-3xl shadow-2xl text-center max-w-[80%] border-4 border-red-300">
+                <div class="text-5xl mb-4">💦</div>
+                <h1 class="text-3xl font-black text-red-500 mb-2">Kecebur!</h1>
+                <p class="text-gray-600 mb-2">Skor Akhir Kamu:</p>
+                <p class="text-5xl font-bold text-sky-600 mb-6" id="finalScore">0</p>
+                <button id="restartBtn" class="bg-green-500 hover:bg-green-400 text-white font-bold py-3 px-8 rounded-full text-lg shadow-lg transform transition active:scale-95">
+                    Main Lagi
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Setup Canvas
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('game-container');
+        
+        // Elemen UI
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const scoreValue = document.getElementById('scoreValue');
+        const finalScore = document.getElementById('finalScore');
+
+        // Variabel Game
+        let width, height;
+        let animationId;
+        let isPlaying = false;
+        let score = 0;
+        
+        // Fisika dan Kamera
+        const gravity = 0.4;
+        const jumpStrength = -10;
+        const frogSpeed = 5;
+        let cameraY = 0;
+
+        // Objek Kodok
+        let frog = {
+            x: 0,
+            y: 0,
+            radius: 18,
+            vx: 0,
+            vy: 0,
+            isJumping: false
+        };
+
+        // Kumpulan Daun Teratai (Platforms)
+        let platforms = [];
+        const platformWidth = 60;
+        const platformHeight = 15;
+        const platformCount = 7;
+
+        // Kontrol Input
+        let keys = {
+            ArrowLeft: false,
+            ArrowRight: false
+        };
+        let touchX = null;
+
+        // Sesuaikan ukuran canvas dengan kontainer
+        function resize() {
+            width = container.clientWidth;
+            height = container.clientHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Menggambar Kodok Biru Lucu
+        function drawFrog() {
+            ctx.save();
+            ctx.translate(frog.x, frog.y);
+            
+            // Sedikit memanjang saat melompat (efek squash & stretch)
+            let stretchY = 1;
+            let stretchX = 1;
+            if (frog.vy < 0) {
+                stretchY = 1.1; stretchX = 0.9;
+            } else if (frog.vy > 0) {
+                stretchY = 0.9; stretchX = 1.1;
+            }
+            ctx.scale(stretchX, stretchY);
+
+            // Kaki Kiri
+            ctx.fillStyle = '#227BCE'; // Biru lebih tua
+            ctx.beginPath();
+            ctx.ellipse(-15, 10, 8, 4, Math.PI / 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Kaki Kanan
+            ctx.beginPath();
+            ctx.ellipse(15, 10, 8, 4, -Math.PI / 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Badan
+            ctx.fillStyle = '#4facfe'; // Biru cerah
+            ctx.beginPath();
+            ctx.arc(0, 0, frog.radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Mata Kiri (Putih)
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(-8, -12, 7, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Mata Kanan (Putih)
+            ctx.beginPath();
+            ctx.arc(8, -12, 7, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Pupil Kiri
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath();
+            ctx.arc(-8, -12, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Pupil Kanan
+            ctx.beginPath();
+            ctx.arc(8, -12, 3, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Pipi Merah Merona
+            ctx.fillStyle = 'rgba(255, 105, 180, 0.6)'; // Pink
+            ctx.beginPath();
+            ctx.arc(-12, 2, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(12, 2, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Mulut Senyum
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, 2, 6, 0.1 * Math.PI, 0.9 * Math.PI);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        // Menggambar Daun Teratai
+        function drawPlatforms() {
+            platforms.forEach(p => {
+                ctx.save();
+                ctx.translate(p.x, p.y);
+
+                // Bayangan air di bawah daun
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+                ctx.beginPath();
+                ctx.ellipse(p.width / 2, p.height / 2 + 5, p.width / 2, p.height / 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Daun teratai hijau
+                ctx.fillStyle = '#4ade80'; // Hijau cerah
+                ctx.beginPath();
+                // Menggambar oval dengan sedikit cuilan ala pacman agar mirip daun teratai asli
+                ctx.arc(p.width / 2, p.height / 2, p.width / 2, 0, Math.PI * 1.8);
+                ctx.lineTo(p.width / 2, p.height / 2);
+                ctx.fill();
+                
+                // Outline daun
+                ctx.strokeStyle = '#22c55e';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(p.width / 2, p.height / 2, p.width / 2 - 1.5, 0, Math.PI * 1.8);
+                ctx.lineTo(p.width / 2, p.height / 2);
+                ctx.closePath();
+                ctx.stroke();
+
+                ctx.restore();
+            });
+        }
+
+        // Inisialisasi posisi awal game
+        function initGame() {
+            score = 0;
+            scoreValue.innerText = score;
+            cameraY = 0;
+
+            // Posisi awal kodok di tengah bawah
+            frog.x = width / 2;
+            frog.y = height - 150;
+            frog.vy = jumpStrength; // Langsung melompat saat mulai
+            frog.vx = 0;
+
+            platforms = [];
+            // Buat platform pertama tepat di bawah kodok
+            platforms.push({
+                x: width / 2 - platformWidth / 2,
+                y: height - 100,
+                width: platformWidth,
+                height: platformHeight
+            });
+
+            // Buat platform lainnya tersebar ke atas secara acak
+            for (let i = 1; i < platformCount; i++) {
+                let pY = height - 100 - (i * (height / platformCount));
+                let pX = Math.random() * (width - platformWidth);
+                platforms.push({
+                    x: pX,
+                    y: pY,
+                    width: platformWidth,
+                    height: platformHeight
+                });
+            }
+        }
+
+        // Logika Utama Game Loop
+        function update() {
+            if (!isPlaying) return;
+
+            // --- Gerakan Horizontal ---
+            if (keys.ArrowLeft || touchX === 'left') {
+                frog.vx = -frogSpeed;
+            } else if (keys.ArrowRight || touchX === 'right') {
+                frog.vx = frogSpeed;
+            } else {
+                // Perlambatan jika tidak ada input (gesekan)
+                frog.vx *= 0.8;
+            }
+
+            frog.x += frog.vx;
+
+            // Efek tembus layar (Wrap-around screen)
+            if (frog.x < -frog.radius) frog.x = width + frog.radius;
+            if (frog.x > width + frog.radius) frog.x = -frog.radius;
+
+            // --- Gerakan Vertikal (Fisika) ---
+            frog.vy += gravity;
+            frog.y += frog.vy;
+
+            // --- Logika Kamera / Scroll ke atas ---
+            // Jika kodok melompat lebih tinggi dari setengah layar, geser semua ke bawah
+            if (frog.y < height / 2) {
+                let diff = (height / 2) - frog.y;
+                frog.y = height / 2;
+                
+                // Tambah skor berdasarkan jarak naik
+                score += Math.floor(diff * 0.1);
+                scoreValue.innerText = score;
+
+                // Geser platform
+                platforms.forEach(p => {
+                    p.y += diff;
+                });
+
+                // Hapus platform yang keluar dari layar bawah dan buat baru di atas
+                platforms = platforms.filter(p => p.y < height);
+                while (platforms.length < platformCount) {
+                    let highestP = platforms.reduce((min, p) => p.y < min.y ? p : min, platforms[0]);
+                    platforms.push({
+                        x: Math.random() * (width - platformWidth),
+                        y: highestP.y - (height / platformCount) - (Math.random() * 20),
+                        width: platformWidth,
+                        height: platformHeight
+                    });
+                }
+            }
+
+            // --- Deteksi Tabrakan (Hanya saat kodok jatuh) ---
+            if (frog.vy > 0) {
+                platforms.forEach(p => {
+                    // Cek kotak tabrakan antara kodok dan daun teratai
+                    if (
+                        frog.y + frog.radius >= p.y &&
+                        frog.y + frog.radius <= p.y + p.height + 10 && // Margin error kecepatan jatuh
+                        frog.x + frog.radius > p.x &&
+                        frog.x - frog.radius < p.x + p.width
+                    ) {
+                        // Memantul
+                        frog.vy = jumpStrength;
+                    }
+                });
+            }
+
+            // --- Kondisi Game Over (Kecebur ke bawah) ---
+            if (frog.y > height + 50) {
+                gameOver();
+            }
+        }
+
+        // Render Canvas
+        function draw() {
+            // Bersihkan frame sebelumnya
+            ctx.clearRect(0, 0, width, height);
+
+            drawPlatforms();
+            drawFrog();
+        }
+
+        // Loop Game
+        function loop() {
+            update();
+            draw();
+            if (isPlaying) {
+                animationId = requestAnimationFrame(loop);
+            }
+        }
+
+        function startGame() {
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            scoreDisplay.classList.remove('hidden');
+            initGame();
+            isPlaying = true;
+            loop();
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            cancelAnimationFrame(animationId);
+            finalScore.innerText = score;
+            scoreDisplay.classList.add('hidden');
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        // Event Listeners untuk Tombol Mulai
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // --- Kontrol Input Keyboard ---
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.ArrowLeft = true;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.ArrowRight = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.ArrowLeft = false;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.ArrowRight = false;
+        });
+
+        // --- Kontrol Layar Sentuh ---
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // Mencegah scroll
+            let touchX_Pos = e.touches[0].clientX - canvas.getBoundingClientRect().left;
+            if (touchX_Pos < width / 2) {
+                touchX = 'left';
+            } else {
+                touchX = 'right';
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            touchX = null;
+        });
+
+        // Hentikan kodok saat jari bergeser keluar dari layar
+        canvas.addEventListener('touchcancel', (e) => {
+            touchX = null;
+        });
+
+        // Tampilkan frame pertama (kodok diam menunggu)
+        resize();
+        initGame();
+        draw();
+
+    </script>
+</body>
+</html>
